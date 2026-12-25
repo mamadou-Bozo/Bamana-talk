@@ -1,1 +1,166 @@
 
+<!doctype html>
+<html lang="bm">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BAMANA TALK</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef1f8;color:#17213f;font:17px system-ui,sans-serif;display:flex;flex-direction:column;height:100vh;height:100dvh}
+header{background:#27408b;color:#fff;padding:12px 16px;border-bottom:6px solid #e7a922;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:20px;margin:0}
+button{font:inherit;border:0;border-radius:10px;padding:12px 18px;background:#e7a922;color:#17213f;font-weight:700}
+#login{margin:auto;text-align:center;padding:24px;width:100%;max-width:380px}
+#a{flex-direction:column;padding:0}
+#a input{flex:none;width:100%}
+#chat{flex:1;min-height:0;display:flex;flex-direction:column}
+#list{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:8px}
+.m{background:#fff;padding:8px 12px;border-radius:12px;max-width:80%;align-self:flex-start;overflow-wrap:anywhere}
+.m.me{align-self:flex-end;background:#27408b;color:#fff}
+.m audio{display:block;width:230px;max-width:100%}
+#mic.rec{background:#c62828;color:#fff}
+.m small{display:block;opacity:.7;font-size:13px}
+form{display:flex;gap:8px;padding:10px}
+input{flex:1;min-width:0;font:inherit;padding:12px;border-radius:10px;border:2px solid #27408b}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header><h1>BAMANA TALK</h1><button id="out" hidden>Bɔ</button></header>
+<div id="login">
+<p>I ni ce! Don ka kuma n'i teriw ye.</p>
+<form id="a">
+<input id="n" placeholder="I tɔgɔ (kɔnti kura dɔrɔn)" maxlength="30" autocomplete="name">
+<input id="em" type="tel" placeholder="Nimɔrɔ, misali +223 70 00 00 00" autocomplete="tel" required>
+<input id="pw" type="password" placeholder="Mot de passe (6 walima ka tɛmɛ)" minlength="6" required>
+<button>Don</button>
+<button type="button" id="new">Kɔnti kura dilan</button>
+</form>
+</div>
+<div id="chat" hidden>
+<div id="list"></div>
+<form id="f">
+<input id="t" placeholder="I ka kuma sɛbɛn..." maxlength="500" autocomplete="off">
+<button type="button" id="mic" aria-label="Vocal">🎤</button>
+<button>Ci</button>
+</form>
+</div>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,createUserWithEmailAndPassword,updateProfile,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,addDoc,query,orderBy,limitToLast,onSnapshot,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app = initializeApp({
+  apiKey: "AIzaSyDBvToHW97ynXjGxpKeOB_cp55at8fewCk",
+  authDomain: "bamana-talk.firebaseapp.com",
+  projectId: "bamana-talk",
+  storageBucket: "bamana-talk.firebasestorage.app",
+  messagingSenderId: "792540442497",
+  appId: "1:792540442497:web:8cf438727b2189a1354280"
+});
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const fail = e => alert("Fili dɔ kɛra: " + (e.code || e.message));
+let stop;
+
+// nimɔrɔ bɛ kɛ kɔnti tɔgɔ ye (SMS tɛ)
+const id = () => {
+  let v = $("em").value.replace(/[\s().-]/g, "");
+  if (v.startsWith("00")) v = "+" + v.slice(2);
+  if (!/^\+\d{8,15}$/.test(v)) { alert("Nimɔrɔ sɛbɛn ni jamana code ye, misali +223..."); return null; }
+  return v.slice(1) + "@bamanatalk.example";
+};
+$("a").onsubmit = e => {
+  e.preventDefault();
+  const u = id();
+  if (u) signInWithEmailAndPassword(auth, u, $("pw").value).catch(fail);
+};
+$("new").onclick = async () => {
+  if (!$("a").reportValidity()) return;
+  const name = $("n").value.trim();
+  if (!name) { alert("I tɔgɔ sɛbɛn fɔlɔ"); return; }
+  const u = id();
+  if (!u) return;
+  try {
+    const c = await createUserWithEmailAndPassword(auth, u, $("pw").value);
+    await updateProfile(c.user, {displayName: name});
+  } catch (e) { fail(e); }
+};
+$("out").onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, user => {
+  $("login").hidden = !!user;
+  $("chat").hidden = $("out").hidden = !user;
+  if (stop) stop();
+  $("list").textContent = "";
+  if (!user) return;
+  const q = query(collection(db,"messages"), orderBy("createdAt"), limitToLast(50));
+  const boxes = new Map();
+  stop = onSnapshot(q, snap => {
+    const list = $("list");
+    snap.docChanges().forEach(c => {
+      let box = boxes.get(c.doc.id);
+      if (c.type === "removed") { if (box) box.remove(); boxes.delete(c.doc.id); return; }
+      if (box) return;
+      const m = c.doc.data(), who = document.createElement("small");
+      box = document.createElement("div");
+      box.className = "m" + (m.uid === user.uid ? " me" : "");
+      who.textContent = m.name || "";
+      box.append(who);
+      if (typeof m.audio === "string" && m.audio.startsWith("data:audio/")) {
+        const au = document.createElement("audio");
+        au.controls = true;
+        au.src = m.audio;
+        box.append(au);
+      } else box.append(document.createTextNode(m.text || ""));
+      list.insertBefore(box, list.children[c.newIndex] || null);
+      boxes.set(c.doc.id, box);
+    });
+    list.scrollTop = list.scrollHeight;
+  }, fail);
+});
+
+const send = data => {
+  const user = auth.currentUser;
+  if (user) addDoc(collection(db,"messages"), {...data, uid:user.uid, name:user.displayName || "Teri", createdAt:serverTimestamp()}).catch(fail);
+};
+$("f").onsubmit = e => {
+  e.preventDefault();
+  const text = $("t").value.trim();
+  if (!text) return;
+  $("t").value = "";
+  send({text});
+};
+
+// vocal: digi ka daminɛ, digi tugun ka ci (segondi 60)
+let rec, timer;
+$("mic").onclick = async () => {
+  if (rec) { if (rec.state === "recording") rec.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const parts = [];
+    rec = new MediaRecorder(stream, {audioBitsPerSecond:24000});
+    rec.ondataavailable = e => parts.push(e.data);
+    rec.onstop = () => {
+      clearTimeout(timer);
+      stream.getTracks().forEach(t => t.stop());
+      $("mic").className = "";
+      $("mic").textContent = "🎤";
+      const r = new FileReader();
+      r.onload = () => {
+        if (r.result.length > 900000) alert("Kumakan in ka jan kojugu");
+        else send({audio:r.result});
+      };
+      r.readAsDataURL(new Blob(parts, {type:rec.mimeType}));
+      rec = null;
+    };
+    rec.start();
+    $("mic").className = "rec";
+    $("mic").textContent = "⏹";
+    timer = setTimeout(() => { if (rec) rec.stop(); }, 60000);
+  } catch (e) { rec = null; fail(e); }
+};
+</script>
+</body>
+</html>
